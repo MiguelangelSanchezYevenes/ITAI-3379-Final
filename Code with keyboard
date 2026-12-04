@@ -1,0 +1,148 @@
+
+from picarx import Picarx
+from picarx.tts import Espeak
+from picarx.music import Music
+from vilib import Vilib
+import os, time, sys, select, termios, tty
+
+px = Picarx()
+tts = Espeak()
+music = Music()
+
+SONG = "/home/user04/picar-x/musics/search_music.mp3"
+SPEED = 15
+CAMERA_TILT = 10
+ANGLES = [-40, 0, 40, 0]
+
+tts.set_speed(140)
+tts.set_pitch(55)
+music.music_set_volume(25)
+
+def stop():
+    px.stop()
+    px.set_dir_servo_angle(0)
+
+def speak(message):
+    stop()
+    print("Robot:", message)
+    tts.say(message)
+
+def play_music():
+    if os.path.isfile(SONG):
+        music.music_play(SONG)
+    else:
+        print("Music not found:", SONG)
+
+def search():
+    stop()
+    px.set_cam_pan_angle(0)
+    px.set_cam_tilt_angle(CAMERA_TILT)
+
+    Vilib.camera_start(vflip=False, hflip=False)
+    Vilib.display(local=False, web=True)
+    Vilib.color_detect("red")
+    time.sleep(2)
+
+    speak("Hide and seek started! Ready or not, here I come!")
+    play_music()
+
+    print("W=Forward S=Backward A=Left D=Right")
+    print("SPACE/F=Stop O=Faster P=Slower Q=Quit")
+    print("Camera: http://10.29.200.80:9000/mjpg")
+
+    global SPEED
+    found = False
+    index = 0
+    angle = 0
+    moving = False
+    last_move = 0
+    last_scan = 0
+    start = time.monotonic()
+
+    while time.monotonic() - start < 300:
+        now = time.monotonic()
+
+        # Stop when movement keys stop arriving
+        if moving and now - last_move > 0.6:
+            stop()
+            moving = False
+
+        if select.select([sys.stdin], [], [], 0.05)[0]:
+            key = sys.stdin.read(1).lower()
+
+            if key in "wasd":
+                steering = {"w": 0, "s": 0,
+                            "a": -30, "d": 30}
+
+                px.set_dir_servo_angle(steering[key])
+
+                if key == "s":
+                    px.backward(SPEED)
+                else:
+                    px.forward(SPEED)
+
+                moving = True
+                last_move = time.monotonic()
+
+            elif key in (" ", "f"):
+                stop()
+                moving = False
+                print("STOP!")
+
+            elif key == "o":
+                SPEED = min(30, SPEED + 5)
+                print("Speed:", SPEED)
+
+            elif key == "p":
+                SPEED = max(10, SPEED - 5)
+                print("Speed:", SPEED)
+
+            elif key == "q":
+                break
+
+        detected = Vilib.detect_obj_parameter.get("color_n", 0)
+
+        if detected:
+            if not found:
+                music.music_stop()
+                speak("Found you! You can't hide from me!")
+                moving = False
+                found = True
+
+            x = Vilib.detect_obj_parameter.get("color_x", 160)
+            angle = max(-60, min(60, angle + (
+                -5 if x < 120 else 5 if x > 200 else 0
+            )))
+            px.set_cam_pan_angle(angle)
+            time.sleep(0.1)
+
+        else:
+            if found:
+                speak("Where did you go? I'm coming to find you!")
+                moving = False
+                play_music()
+                found = False
+
+            if now - last_scan > 0.8:
+                angle = ANGLES[index]
+                px.set_cam_pan_angle(angle)
+                index = (index + 1) % len(ANGLES)
+                last_scan = now
+
+old = termios.tcgetattr(sys.stdin.fileno())
+
+try:
+    tty.setcbreak(sys.stdin.fileno())
+    search()
+
+except KeyboardInterrupt:
+    print("\nGame stopped!")
+
+finally:
+    stop()
+    music.music_stop()
+    px.set_cam_pan_angle(0)
+    px.set_cam_tilt_angle(0)
+    Vilib.camera_close()
+    termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old)
+    print("HIDE AND SEEK STOPPED!")
