@@ -1,0 +1,167 @@
+
+from picarx import Picarx
+from picarx.tts import Espeak
+from picarx.music import Music
+from vilib import Vilib
+import time
+import os
+
+# Initialize robot
+px = Picarx()
+tts = Espeak()
+music = Music()
+
+# Settings
+TARGET_COLOR = "red"
+RUN_SECONDS = 180
+CAMERA_TILT = 10
+
+# Your elevator music
+SONG = "/home/user04/picar-x/musics/search_music.mp3"
+
+# Camera search positions
+SEARCH_ANGLES = [-40, 0, 40, 0]
+
+# Sound settings
+tts.set_speed(140)
+tts.set_pitch(55)
+music.music_set_volume(25)
+
+
+def stop_car():
+    px.stop()
+    px.set_dir_servo_angle(0)
+
+
+def speak(words):
+    print("Robot:", words)
+    tts.say(words)
+
+
+def play_music():
+    if os.path.isfile(SONG):
+        music.music_play(SONG)
+        print("Search music started!")
+    else:
+        print("Music file not found:", SONG)
+
+
+def stop_music():
+    music.music_stop()
+
+
+try:
+    # Keep the wheels stopped
+    stop_car()
+
+    # Set camera position
+    px.set_cam_pan_angle(0)
+    px.set_cam_tilt_angle(CAMERA_TILT)
+
+    # Start camera
+    Vilib.camera_start(
+        vflip=False,
+        hflip=False
+    )
+
+    # Enable live video
+    Vilib.display(local=False, web=True)
+
+    # Detect red objects
+    Vilib.color_detect(TARGET_COLOR)
+    time.sleep(2)
+
+    print("HIDE AND SEEK STARTED!")
+    print("Camera: http://10.29.200.80:9000/mjpg")
+    print("Press Ctrl+C to stop")
+
+    speak(
+        "Hide and seek started! "
+        "Ready or not, here I come!"
+    )
+
+    play_music()
+
+    found = False
+    search_index = 0
+    camera_angle = 0
+    start = time.monotonic()
+
+    while time.monotonic() - start < RUN_SECONDS:
+
+        # Check for red objects
+        count = Vilib.detect_obj_parameter.get(
+            "color_n", 0
+        )
+
+        if count > 0:
+
+            # Found red object
+            if not found:
+                stop_music()
+
+                speak(
+                    "Found you! "
+                    "You can't hide from me!"
+                )
+
+                found = True
+
+            # Follow red object with camera
+            x = Vilib.detect_obj_parameter.get(
+                "color_x", 160
+            )
+
+            error = x - 160
+
+            if error < -40:
+                camera_angle -= 5
+
+            elif error > 40:
+                camera_angle += 5
+
+            camera_angle = max(
+                -60, min(60, camera_angle)
+            )
+
+            px.set_cam_pan_angle(camera_angle)
+            time.sleep(0.25)
+
+        else:
+
+            # Red object disappeared
+            if found:
+                speak(
+                    "Where did you go? "
+                    "I'm coming to find you!"
+                )
+
+                found = False
+                play_music()
+
+            print("Searching...")
+
+            camera_angle = SEARCH_ANGLES[
+                search_index
+            ]
+
+            px.set_cam_pan_angle(camera_angle)
+            time.sleep(0.5)
+
+            search_index = (
+                search_index + 1
+            ) % len(SEARCH_ANGLES)
+
+except KeyboardInterrupt:
+    print("Game stopped by user.")
+
+finally:
+    stop_music()
+    stop_car()
+
+    px.set_cam_pan_angle(0)
+    px.set_cam_tilt_angle(0)
+
+    Vilib.camera_close()
+
+    print("HIDE AND SEEK STOPPED!")
